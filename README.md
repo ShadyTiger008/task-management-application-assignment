@@ -172,6 +172,24 @@ This runs the unit tests verifying authentication, token generation, password ha
 
 ---
 
+## 🐳 Getting Started (Docker Compose Setup)
+
+If you prefer to run the entire stack (PostgreSQL database, NestJS backend, and Next.js frontend) using Docker, you can do so in a single command.
+
+### Setup Steps
+1. Ensure you have **Docker** and **Docker Compose** installed on your system.
+2. From the project root directory, run:
+   ```bash
+   docker-compose up --build
+   ```
+3. This will spin up three services:
+   - **Database (PostgreSQL)**: Running on port `5432` (accessible at `localhost:5432`)
+   - **Backend API (NestJS)**: Running on `http://localhost:3001`
+   - **Frontend (Next.js)**: Running on `http://localhost:3000`
+4. The database is pre-configured with default credentials and will be ready to accept requests from the backend container.
+
+---
+
 ## 🌟 Advanced & Bonus Features Implemented
 
 1. **AI-Powered Task Description Generation (Groq/OpenRouter)**
