@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { CreateTaskDto, UpdateTaskDto, GetTasksQueryDto } from './tasks.dto';
 import { Task, TaskPriority, TaskStatus, Attachment } from '@prisma/client';
+import { TasksGateway } from './tasks.gateway';
 
 @Injectable()
 export class TasksService {
@@ -11,6 +12,7 @@ export class TasksService {
     private prisma: PrismaService,
     private configService: ConfigService,
     private cloudinaryService: CloudinaryService,
+    private tasksGateway: TasksGateway,
   ) {}
 
   async logActivity(
@@ -54,6 +56,13 @@ export class TasksService {
       'CREATE',
       `Task created: "${task.title}". Status: ${task.status}, Priority: ${task.priority}.`,
     );
+
+    this.tasksGateway.emitTaskUpdate({
+      action: 'CREATE',
+      userId: task.userId,
+      taskId: task.id,
+      task,
+    });
 
     return task;
   }
@@ -330,6 +339,13 @@ export class TasksService {
       );
     }
 
+    this.tasksGateway.emitTaskUpdate({
+      action: 'UPDATE',
+      userId: updatedTask.userId,
+      taskId: updatedTask.id,
+      task: updatedTask,
+    });
+
     return updatedTask;
   }
 
@@ -346,6 +362,12 @@ export class TasksService {
       'DELETE',
       `Task deleted: "${task.title}"`,
     );
+
+    this.tasksGateway.emitTaskUpdate({
+      action: 'DELETE',
+      userId: task.userId,
+      taskId: task.id,
+    });
 
     return { message: 'Task deleted successfully' };
   }
@@ -449,6 +471,12 @@ Provide only the description. Do not include any intro, outro, conversational te
       `Attachment added: "${file.originalname}"`,
     );
 
+    this.tasksGateway.emitTaskUpdate({
+      action: 'UPDATE',
+      userId: task.userId,
+      taskId: task.id,
+    });
+
     return attachment;
   }
 
@@ -483,6 +511,12 @@ Provide only the description. Do not include any intro, outro, conversational te
       'ATTACHMENT_DELETE',
       `Attachment deleted: "${attachment.name}"`,
     );
+
+    this.tasksGateway.emitTaskUpdate({
+      action: 'UPDATE',
+      userId: task.userId,
+      taskId: task.id,
+    });
 
     return { message: 'Attachment deleted successfully' };
   }

@@ -5,6 +5,8 @@ import React, { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "~/context/auth-context";
 import { apiRequest } from "~/utils/api-client";
+import { config } from "~/config";
+import { io } from "socket.io-client";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -137,26 +139,27 @@ export default function HomePage() {
   }, [user, isAuthenticated]);
 
   // Fetch activity logs for the current task
+  const fetchTaskActivityLogs = useCallback(async (taskId: string) => {
+    setIsActivityLoading(true);
+    try {
+      const data = await apiRequest<ActivityLog[]>(`/tasks/${taskId}/activity`, {
+        method: "GET",
+      });
+      setTaskActivityLogs(data);
+    } catch (err) {
+      console.error("Failed to fetch activity logs:", err);
+    } finally {
+      setIsActivityLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!editingTaskId || modalMode !== "edit") {
       setTaskActivityLogs([]);
       return;
     }
-    const fetchActivity = async () => {
-      setIsActivityLoading(true);
-      try {
-        const data = await apiRequest<ActivityLog[]>(`/tasks/${editingTaskId}/activity`, {
-          method: "GET",
-        });
-        setTaskActivityLogs(data);
-      } catch (err) {
-        console.error("Failed to fetch activity logs:", err);
-      } finally {
-        setIsActivityLoading(false);
-      }
-    };
-    fetchActivity().catch(console.error);
-  }, [editingTaskId, modalMode]);
+    fetchTaskActivityLogs(editingTaskId).catch(console.error);
+  }, [editingTaskId, modalMode, fetchTaskActivityLogs]);
 
   // Fetch admin global activity logs
   const fetchAdminActivityLogs = useCallback(async () => {
@@ -402,6 +405,59 @@ export default function HomePage() {
   useEffect(() => {
     fetchTasks().catch(console.error);
   }, [fetchTasks]);
+
+  // Real-time Updates via Socket.io
+  useEffect(() => {
+    if (!isAuthenticated || !user) return;
+
+    const token = localStorage.getItem("accessToken");
+    if (!token) return;
+
+    // Connect to backend Socket.io server
+    const socket = io(config.apiUrl, {
+      auth: {
+        token,
+      },
+      transports: ["websocket", "polling"],
+    });
+
+    socket.on("connect", () => {
+      console.log("WebSocket client connected to TaskFlow Realtime Server");
+    });
+
+    socket.on("task_update", (data: { action: string; userId: string; taskId: string }) => {
+      console.log("Realtime Task Update received:", data);
+      
+      // 1. Refetch tasks to refresh the dashboard list
+      fetchTasks().catch(console.error);
+
+      // 2. Refetch admin system activity logs if the audit log is currently displayed
+      if (user.role === "ADMIN" && showAdminActivity) {
+        fetchAdminActivityLogs().catch(console.error);
+      }
+
+      // 3. Refetch task-specific activity log if the modified task is currently being edited
+      if (editingTaskId && editingTaskId === data.taskId) {
+        fetchTaskActivityLogs(editingTaskId).catch(console.error);
+      }
+    });
+
+    socket.on("connect_error", (err) => {
+      console.error("Realtime connection error:", err.message);
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [
+    isAuthenticated,
+    user,
+    fetchTasks,
+    showAdminActivity,
+    fetchAdminActivityLogs,
+    editingTaskId,
+    fetchTaskActivityLogs,
+  ]);
 
   // Handle Search Input Change
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
