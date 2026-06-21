@@ -1,3 +1,4 @@
+// 1. "use client" makes this page interactive, running React state hooks in the user's browser.
 "use client";
 
 import React, { useState, useEffect, Suspense } from "react";
@@ -9,36 +10,42 @@ import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
 import { cn } from "~/utils/cn";
 
+// 2. loginSchema validates client-side input before sending requests to the backend.
 const loginSchema = z.object({
   email: z.string().email("Invalid email address"),
   password: z.string().min(1, "Password is required"),
 });
 
 function LoginForm() {
+  // 3. Destructure credentials state and hooks from our AuthContext provider.
   const { login, isAuthenticated, isLoading } = useAuth();
   const router = useRouter();
-  const searchParams = useSearchParams();
+  const searchParams = useSearchParams(); // Reads query parameters from the URL (like ?expired=true)
   
+  // 4. Define local states for form fields, error messages, and submitting spinner.
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({}); // Form validation errors (e.g. invalid email)
+  const [apiError, setApiError] = useState<string | null>(null); // Backend/Server errors (e.g. incorrect password)
   const [showSessionExpired, setShowSessionExpired] = useState(false);
 
+  // 5. If the user is already logged in, redirect them to the home page immediately.
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
       router.push("/");
     }
   }, [isAuthenticated, isLoading, router]);
 
+  // 6. If the URL contains "?expired=true", show a warning alert explaining they got logged out.
   useEffect(() => {
     if (searchParams.get("expired") === "true") {
       setShowSessionExpired(true);
     }
   }, [searchParams]);
 
+  // 7. Show a loading spinner if the page is currently determining their logged-in state.
   if (isLoading || isAuthenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
@@ -47,20 +54,23 @@ function LoginForm() {
     );
   }
 
+  // 8. Handle form submission when clicking the "Sign In" button.
   const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+    e.preventDefault(); // Prevent full page reload
     setErrors({});
     setApiError(null);
     setShowSessionExpired(false);
     setIsSubmitting(true);
 
     try {
-      // Client-side validation
+      // Step A: Run client-side Zod validation first.
       loginSchema.parse({ email, password });
 
+      // Step B: Submit the login request to the NestJS backend via the AuthProvider.
       await login(email, password);
     } catch (err: unknown) {
       if (err instanceof z.ZodError) {
+        // Parse Zod errors and format them nicely under each input field.
         const fieldErrors: Record<string, string> = {};
         err.errors.forEach((validationError) => {
           if (validationError.path[0]) {
@@ -69,11 +79,12 @@ function LoginForm() {
         });
         setErrors(fieldErrors);
       } else {
+        // Show general API errors (e.g. Invalid password, network failure) above the form.
         const message = err instanceof Error ? err.message : "Failed to log in. Please check your credentials.";
         setApiError(message);
       }
     } finally {
-      setIsSubmitting(false);
+      setIsSubmitting(false); // Stop the spinner
     }
   };
 
@@ -102,12 +113,14 @@ function LoginForm() {
 
       <div className="relative z-10 mt-8 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white/80 dark:bg-slate-900/60 backdrop-blur-xl border border-slate-200 dark:border-slate-800/80 px-4 py-8 shadow-2xl rounded-2xl sm:px-10">
+          {/* Expiration warning banner */}
           {showSessionExpired && (
             <div className="mb-4 rounded-lg bg-amber-500/10 border border-amber-500/20 p-4 text-sm text-amber-600 dark:text-amber-400">
               Your session has expired. Please sign in again.
             </div>
           )}
 
+          {/* API Error banner */}
           {apiError && (
             <div className="mb-4 rounded-lg bg-rose-500/10 border border-rose-500/20 p-4 text-sm text-rose-600 dark:text-rose-400">
               {apiError}
@@ -177,6 +190,9 @@ function LoginForm() {
   );
 }
 
+// 9. Export the page wrapped inside a React Suspense Boundary.
+// This is required in Next.js when using `useSearchParams` inside a client component
+// to prevent compilation errors during site builds.
 export default function LoginPage() {
   return (
     <Suspense

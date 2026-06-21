@@ -5,6 +5,8 @@ import React, { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "~/context/auth-context";
 import { apiRequest } from "~/utils/api-client";
+import { io } from "socket.io-client";
+import { config } from "~/config";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -68,32 +70,39 @@ const formSchema = z.object({
 });
 
 export default function HomePage() {
+  // 1. Fetch user profile, authentication state, and registration/avatar hooks from our custom AuthContext.
   const { user, isAuthenticated, isLoading, logout, updateProfile, generateAvatar, uploadAvatar } = useAuth();
   const router = useRouter();
   const { theme, setTheme } = useTheme();
+  
+  // Mounted state tracks if the page is running on client browser to safely toggle client-side features without React hydration errors.
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  // Tasks state
+  // 2. Tasks state to store the list of task items returned from NestJS backend.
   const [tasks, setTasks] = useState<Task[]>([]);
   const [totalTasks, setTotalTasks] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [isTasksLoading, setIsTasksLoading] = useState(true);
   const [tasksError, setTasksError] = useState<string | null>(null);
 
-  // Filter & pagination state
+  // 3. Filtering & pagination parameters used in query strings when requesting tasks.
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [statusFilter, setStatusFilter] = useState<string[]>([
+    "PENDING",
+    "IN_PROGRESS",
+    "COMPLETED",
+  ]);
   const [priorityFilter, setPriorityFilter] = useState<string>("");
   const [sortBy, setSortBy] = useState<"dueDate" | "priority" | "createdAt">("createdAt");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
-  const limit = 10;
+  const limit = 10; // Number of tasks retrieved per pagination page
 
-  // Modal & Form state
+  // 4. Modal and Form states to switch between Task creation and details editing.
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"create" | "edit">("create");
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
@@ -102,30 +111,30 @@ export default function HomePage() {
   const [isFormSubmitting, setIsFormSubmitting] = useState(false);
   const [isGeneratingDescription, setIsGeneratingDescription] = useState(false);
 
-  // Profile settings state
+  // 5. Profile settings state to control avatar uploads or custom name modifications.
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [profileName, setProfileName] = useState("");
   const [isProfileUpdating, setIsProfileUpdating] = useState(false);
   const [isGeneratingAvatar, setIsGeneratingAvatar] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
 
-  // User filter and user list (for ADMIN)
+  // 6. Administrative states to track all registered users (for ADMIN to filter tasks by owner).
   const [allUsers, setAllUsers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [selectedUserFilter, setSelectedUserFilter] = useState<string>("");
 
-  // Activity logs state (per-task)
+  // 7. Activity logs state to track history edits of a specific task.
   const [taskActivityLogs, setTaskActivityLogs] = useState<ActivityLog[]>([]);
   const [isActivityLoading, setIsActivityLoading] = useState(false);
 
-  // Modal tab state ("edit" or "activity")
+  // 8. Modal tab state to toggle between "edit" details form and "activity" logs history.
   const [modalTab, setModalTab] = useState<"edit" | "activity">("edit");
 
-  // Admin global activity log states
+  // 9. Admin global audit panel state to query system-wide activity feeds.
   const [showAdminActivity, setShowAdminActivity] = useState(false);
   const [adminActivityLogs, setAdminActivityLogs] = useState<ActivityLog[]>([]);
   const [isAdminActivityLoading, setIsAdminActivityLoading] = useState(false);
 
-  // Fetch all users for admin user filtering
+  // 10. Fetch all users for administrator filtering.
   useEffect(() => {
     if (user?.role === "ADMIN" && isAuthenticated) {
       apiRequest<{ id: string; name: string; email: string; role: string }[]>("/auth/users", {
@@ -137,26 +146,27 @@ export default function HomePage() {
   }, [user, isAuthenticated]);
 
   // Fetch activity logs for the current task
+  const fetchTaskActivityLogs = useCallback(async (taskId: string) => {
+    setIsActivityLoading(true);
+    try {
+      const data = await apiRequest<ActivityLog[]>(`/tasks/${taskId}/activity`, {
+        method: "GET",
+      });
+      setTaskActivityLogs(data);
+    } catch (err) {
+      console.error("Failed to fetch activity logs:", err);
+    } finally {
+      setIsActivityLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!editingTaskId || modalMode !== "edit") {
       setTaskActivityLogs([]);
       return;
     }
-    const fetchActivity = async () => {
-      setIsActivityLoading(true);
-      try {
-        const data = await apiRequest<ActivityLog[]>(`/tasks/${editingTaskId}/activity`, {
-          method: "GET",
-        });
-        setTaskActivityLogs(data);
-      } catch (err) {
-        console.error("Failed to fetch activity logs:", err);
-      } finally {
-        setIsActivityLoading(false);
-      }
-    };
-    fetchActivity().catch(console.error);
-  }, [editingTaskId, modalMode]);
+    fetchTaskActivityLogs(editingTaskId).catch(console.error);
+  }, [editingTaskId, modalMode, fetchTaskActivityLogs]);
 
   // Fetch admin global activity logs
   const fetchAdminActivityLogs = useCallback(async () => {
@@ -403,14 +413,80 @@ export default function HomePage() {
     fetchTasks().catch(console.error);
   }, [fetchTasks]);
 
+  // 11. Real-time Updates via Socket.io
+  // Establishing a WebSocket connection keeps our task lists updated in real-time.
+  // Whenever any user or admin edits/deletes/creates a task, the NestJS server broadcasts
+  // a "task_update" event, telling our client to refresh its data automatically.
+  useEffect(() => {
+    if (!isAuthenticated || !user) return;
+
+    const token = localStorage.getItem("accessToken");
+    if (!token) return;
+
+    // Connect to backend Socket.io server using the accessToken for authentication.
+    const socket = io(config.apiUrl, {
+      auth: {
+        token,
+      },
+      transports: ["websocket", "polling"], // Try websockets first, fallback to long-polling
+    });
+
+    socket.on("connect", () => {
+      console.log("WebSocket client connected to TaskFlow Realtime Server");
+    });
+
+    // Handle incoming real-time task events.
+    socket.on("task_update", (data: { action: string; userId: string; taskId: string }) => {
+      console.log("Realtime Task Update received:", data);
+      
+      // A. Refetch task list to refresh the dashboard details.
+      fetchTasks().catch(console.error);
+
+      // B. If the current user is an admin looking at system audit log, refresh the logs.
+      if (user.role === "ADMIN" && showAdminActivity) {
+        fetchAdminActivityLogs().catch(console.error);
+      }
+
+      // C. If the updated task is currently open in the edit/activity modal, refresh its timeline.
+      if (editingTaskId && editingTaskId === data.taskId) {
+        fetchTaskActivityLogs(editingTaskId).catch(console.error);
+      }
+    });
+
+    socket.on("connect_error", (err) => {
+      console.error("Realtime connection error:", err.message);
+    });
+
+    // Cleanup function: Closes the socket when the component unmounts to prevent memory leaks or duplicate connections.
+    return () => {
+      socket.disconnect();
+    };
+  }, [
+    isAuthenticated,
+    user,
+    fetchTasks,
+    showAdminActivity,
+    fetchAdminActivityLogs,
+    editingTaskId,
+    fetchTaskActivityLogs,
+  ]);
   // Handle Search Input Change
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearch(e.target.value);
     setPage(1); // Reset to first page
   };
 
-  const handleStatusFilterChange = (status: string) => {
-    setStatusFilter(status);
+  const handleStatusFilterToggle = (status: string) => {
+    setStatusFilter((prev) =>
+      prev.includes(status) ? prev.filter((s) => s !== status) : [...prev, status]
+    );
+    setPage(1);
+  };
+
+  const handleStatusFilterSelectAll = () => {
+    setStatusFilter((prev) =>
+      prev.length === 3 ? [] : ["PENDING", "IN_PROGRESS", "COMPLETED"]
+    );
     setPage(1);
   };
 
@@ -457,7 +533,10 @@ export default function HomePage() {
     setIsModalOpen(true);
   };
 
-  // Submit Modal Form
+  // 12. Submit Modal Form (Creates or Updates Tasks)
+  // This uses an "Optimistic UI Update" pattern. We immediately update the React state
+  // to reflect changes on screen BEFORE the network request returns. If the network call
+  // fails, we rollback the UI state to what it was before. This makes the UI feel super fast!
   const onSubmit = async (data: z.infer<typeof formSchema>) => {
     setFormErrors({});
     setIsFormSubmitting(true);
@@ -467,6 +546,7 @@ export default function HomePage() {
       dueDate: data.dueDate ? data.dueDate.toISOString() : null,
     };
 
+    // Keep copies for rolling back in case the API request fails.
     const rollbackTasks = [...tasks];
     const rollbackTotalTasks = totalTasks;
 
@@ -844,16 +924,59 @@ export default function HomePage() {
 
             {/* Status Filter */}
             <div>
-              <Select
-                value={statusFilter}
-                onChange={(e) => handleStatusFilterChange(e.target.value)}
-                className="w-full min-w-[140px]"
-              >
-                <option value="" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">All Statuses</option>
-                <option value="PENDING" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">Pending</option>
-                <option value="IN_PROGRESS" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">In Progress</option>
-                <option value="COMPLETED" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">Completed</option>
-              </Select>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button className="flex h-10 w-full items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/80 px-3 py-2 text-sm text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all cursor-pointer">
+                    <span className="truncate">
+                      {statusFilter.length === 3
+                        ? "All Statuses"
+                        : statusFilter.length === 0
+                        ? "No Statuses"
+                        : statusFilter
+                            .map((s) => (s === "IN_PROGRESS" ? "In Progress" : s.charAt(0) + s.slice(1).toLowerCase()))
+                            .join(", ")}
+                    </span>
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-slate-400 dark:text-slate-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent className="w-56 p-2 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg">
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleStatusFilterSelectAll()}
+                      className="flex items-center justify-between px-2.5 py-1.5 w-full text-left text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-900 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <span>{statusFilter.length === 3 ? "Clear All" : "Select All"}</span>
+                    </button>
+                    <hr className="border-slate-100 dark:border-slate-800/60 my-1" />
+                    {["PENDING", "IN_PROGRESS", "COMPLETED"].map((status) => {
+                      const isChecked = statusFilter.includes(status);
+                      return (
+                        <label
+                          key={status}
+                          className="flex items-center gap-2.5 px-2.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-900/60 rounded-lg cursor-pointer transition-colors text-sm text-slate-700 dark:text-slate-300"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleStatusFilterToggle(status)}
+                            className="h-4 w-4 rounded border-slate-300 dark:border-slate-800 text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-950 accent-indigo-600"
+                          />
+                          <span>
+                            {status === "PENDING"
+                              ? "Pending"
+                              : status === "IN_PROGRESS"
+                              ? "In Progress"
+                              : "Completed"}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </PopoverContent>
+              </Popover>
             </div>
 
             {/* Priority Filter */}

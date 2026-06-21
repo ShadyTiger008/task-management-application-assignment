@@ -40,7 +40,9 @@ describe('AuthService', () => {
   };
 
   const mockCloudinaryService = {
-    uploadFile: jest.fn().mockResolvedValue({ secure_url: 'http://cloudinary.url' }),
+    uploadFile: jest
+      .fn()
+      .mockResolvedValue({ secure_url: 'http://cloudinary.url' }),
     deleteFile: jest.fn().mockResolvedValue({}),
   };
 

@@ -123,7 +123,9 @@ describe('TasksService', () => {
 
       mockPrismaService.task.findFirst.mockResolvedValue(null);
 
-      await expect(service.findOne(userId, taskId)).rejects.toThrow(NotFoundException);
+      await expect(service.findOne(userId, taskId)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 

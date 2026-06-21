@@ -1,3 +1,4 @@
+// 1. "use client" runs this component entirely on the client-side (user's browser) for full interactivity.
 "use client";
 
 import React, { useState, useEffect } from "react";
@@ -10,6 +11,7 @@ import { Button } from "~/components/ui/button";
 import { Select } from "~/components/ui/select";
 import { cn } from "~/utils/cn";
 
+// 2. Define the registration schema using Zod to enforce clean data inputs.
 const signupSchema = z.object({
   name: z.string().min(1, "Name is required").max(100),
   email: z.string().email("Invalid email address"),
@@ -18,9 +20,11 @@ const signupSchema = z.object({
 });
 
 export default function SignupPage() {
+  // 3. Load registration states and routing tools.
   const { signup, isAuthenticated, isLoading } = useAuth();
   const router = useRouter();
   
+  // 4. Local states for registration fields.
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -30,12 +34,14 @@ export default function SignupPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [apiError, setApiError] = useState<string | null>(null);
 
+  // 5. If user is already logged in, redirect them to the home page.
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
       router.push("/");
     }
   }, [isAuthenticated, isLoading, router]);
 
+  // 6. Show spinner during authentication status checking.
   if (isLoading || isAuthenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
@@ -44,6 +50,7 @@ export default function SignupPage() {
     );
   }
 
+  // 7. Handle sign up form submission.
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrors({});
@@ -51,12 +58,14 @@ export default function SignupPage() {
     setIsSubmitting(true);
 
     try {
-      // Client-side validation
+      // Step A: Parse signup criteria on client browser first.
       signupSchema.parse({ name, email, password, role });
 
+      // Step B: Submit registration to the NestJS API.
       await signup(name, email, password, role);
     } catch (err: unknown) {
       if (err instanceof z.ZodError) {
+        // Collect schema errors.
         const fieldErrors: Record<string, string> = {};
         err.errors.forEach((validationError) => {
           if (validationError.path[0]) {
@@ -65,11 +74,12 @@ export default function SignupPage() {
         });
         setErrors(fieldErrors);
       } else {
+        // Handle server-side registration failures (like duplicate emails).
         const message = err instanceof Error ? err.message : "Failed to create account. Email may already be registered.";
         setApiError(message);
       }
     } finally {
-      setIsSubmitting(false);
+      setIsSubmitting(false); // Disable spinner
     }
   };
 
@@ -173,6 +183,7 @@ export default function SignupPage() {
                 Account Role
               </label>
               <div>
+                {/* Select dropdown component allows user to select USER vs ADMIN role */}
                 <Select
                   id="role"
                   name="role"
